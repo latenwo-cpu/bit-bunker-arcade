@@ -14,6 +14,33 @@
      - Closing the ad returns the player to the game's result screen, where
        they can press Play Again as usual.
    ========================================================================= */
+
+/* ---- paSetAdHtml: render third-party ad tags (Adsterra, Propeller, DSP...) ----
+   innerHTML never executes <script> tags, so pasted ad-network tags stayed blank.
+   Tags that contain a <script> are rendered inside their own sandboxed iframe:
+   every slot gets its own globals (Adsterra's `atOptions` would otherwise clash
+   between slots), document.write works, and the ad cannot redirect the app page.
+   Plain HTML without scripts is inserted normally.
+   opts.height = fallback iframe height when the tag does not declare a size. */
+window.paSetAdHtml = function(el, html, opts){
+  opts = opts || {};
+  html = String(html || '');
+  if(!/<script/i.test(html)){ el.innerHTML = html; return; }
+  var w = /['"]?width['"]?\s*[:=]\s*['"]?(\d{2,4})/i.exec(html);
+  var h = /['"]?height['"]?\s*[:=]\s*['"]?(\d{2,4})/i.exec(html);
+  var f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms');
+  f.setAttribute('scrolling', 'no');
+  f.setAttribute('title', 'Advertisement');
+  f.style.cssText = 'border:0;display:block;margin:0 auto;max-width:100%;overflow:hidden;background:transparent;' +
+    'width:' + (w ? w[1] + 'px' : '100%') + ';height:' + (h ? h[1] : (opts.height || 100)) + 'px;';
+  f.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><base target="_blank">' +
+    '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}' +
+    'body{display:flex;justify-content:center;align-items:center}</style></head><body>' + html + '</body></html>';
+  el.innerHTML = '';
+  el.appendChild(f);
+};
+
 (function(){
   'use strict';
 
@@ -326,7 +353,7 @@
     else if(ad.type === 'html'){
       var wrap = document.createElement('div');
       wrap.className = 'inter-html';
-      wrap.innerHTML = ad.html;
+      window.paSetAdHtml(wrap, ad.html, { height: 250 });
       wrap.querySelectorAll('a').forEach(function(a){
         a.target = '_blank'; a.rel = 'noopener sponsored';
         a.addEventListener('click', function(){

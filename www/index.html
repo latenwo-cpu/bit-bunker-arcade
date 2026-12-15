@@ -5476,7 +5476,7 @@ function renderAdSlot(el, cfg){
       return;
     } else if(ad && targetMatches && ad.html){
       el.classList.add('has-content');
-      el.innerHTML = ad.html;
+      if(window.paSetAdHtml){ window.paSetAdHtml(el, ad.html); } else { el.innerHTML = ad.html; }
       el.querySelectorAll('a').forEach(a=>a.addEventListener('click',trackClick));
       logEvent('ad_impression',{slot, mode:'manual'});
       return;
