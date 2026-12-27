@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "323681120462",
+    "project_id": "pixelarcade-44662",
+    "storage_bucket": "pixelarcade-44662.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:323681120462:android:13d94a2ef77b787382209f",
+        "android_client_info": {
+          "package_name": "app.web.pixel_arcade.twa"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "323681120462-9us78dq4nqdqkr3heoup0sf8db1hqq7u.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAba60cRauonFpV_k9jAY39z9-RfCQZu8A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "323681120462-9us78dq4nqdqkr3heoup0sf8db1hqq7u.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
