@@ -6,6 +6,11 @@
   "android": {
     "backgroundColor": "#0b0e1a"
   },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  },
   "server": {
     "androidScheme": "https"
   }

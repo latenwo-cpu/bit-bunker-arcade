@@ -102,6 +102,7 @@
 <script src="/lib/firebase-firestore-compat.js"></script>
 <script src="/lib/firebase-auth-compat.js"></script>
 <script src="/interstitial-ads.js" defer></script>
+<script src="/push-notifications.js" defer></script>
 <script src="/chat-moderation.js" defer></script>
 <!-- Three.js (for 3D games) -->
 <script src="/lib/three.min.js"></script>
@@ -5373,24 +5374,36 @@ const Tournaments = (function(){
   function ensureInit(){
     return window.PaConsent ? window.PaConsent.ensure() : Promise.resolve(false);
   }
+  // AdMob policy: no banner on game-play screens. It is shown on the hub only.
+  let unit=null, created=false, busy=false;
+  const onHub=()=>!document.documentElement.classList.contains('pa-no-ads');
+  async function sync(){
+    if(busy) return;
+    busy=true;
+    try{
+      if(!onHub()){
+        if(created) await AdMobPlugin.hideBanner();
+      } else if(created){
+        await AdMobPlugin.resumeBanner();
+      } else if(unit){
+        try{ if(window.__paCfgReady) await window.__paCfgReady; }catch(e){}
+        if(await ensureInit() && onHub()){   // no consent = no ad request
+          await AdMobPlugin.showBanner({
+            adId: window.__paAdTest ? 'ca-app-pub-3940256099942364/6300978111' : unit,
+            adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0,
+            isTesting: !!window.__paAdTest
+          });
+          created=true;
+          document.body.style.paddingBottom='70px'; // banner must not cover content
+        }
+      }
+    }catch(e){ console.warn('AdMob banner failed', e); }
+    busy=false;
+    if(created && !onHub()) AdMobPlugin.hideBanner().catch(()=>{});
+  }
   window.AdMobBridge = {
-    async showBanner(unitId, slot){
-      try{ if(window.__paCfgReady) await window.__paCfgReady; }catch(e){}
-      const canRequestAds = await ensureInit();
-      if(!canRequestAds) return; // consent not given / not ready: no ad request
-      try{
-        await AdMobPlugin.showBanner({
-          adId: window.__paAdTest ? 'ca-app-pub-3940256099942364/6300978111' : unitId,
-          adSize: 'ADAPTIVE_BANNER',
-          position: 'BOTTOM_CENTER',
-          margin: 0,
-          isTesting: !!window.__paAdTest
-        });
-      }catch(e){ console.warn('AdMob showBanner failed for slot '+slot, e); }
-    },
-    async hideBanner(){
-      try{ await AdMobPlugin.hideBanner(); }catch(e){}
-    }
+    showBanner(unitId){ if(!unit) unit=unitId; return sync(); },
+    sync
   };
 })();
 
@@ -5442,6 +5455,7 @@ function renderAdSlot(el, cfg){
     logEvent('ad_impression',{slot, mode:'admob'});
     return;
   }
+  if(native){ el.style.display='none'; el.textContent=''; return; } // app shows AdMob only, never custom ads
   if(!native && adsenseSlot && slot==='screen-bottom-1'){
     el.classList.add('has-content');
     const ins=document.createElement('ins');
@@ -5923,6 +5937,7 @@ function showScreen(id){
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   document.documentElement.classList.toggle('pa-no-ads', id!=='hub');
+  if(window.AdMobBridge) window.AdMobBridge.sync();
   window.scrollTo(0,0);
   logEvent('screen_view',{screen:id});
 }

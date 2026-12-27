@@ -376,6 +376,7 @@ window.paSetAdHtml = function(el, html, opts){
 
   /* ---------- public entry point ---------- */
   function onGameEnd(data){
+    if(isNative()) return; // Android app: AdMob only, no custom ads
     if(isOpen || pendingTimer) return;
     data = data || {};
 
