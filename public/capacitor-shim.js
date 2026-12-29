@@ -12,6 +12,7 @@
   cap.Plugins = cap.Plugins || {};
   ['AdMob'].forEach(function (name) {
     if (cap.Plugins[name]) return;
+    console.warn('[PA shim] ' + name + ' was not registered by Capacitor; check that the plugin is in this build');
     cap.Plugins[name] = new Proxy({}, {
       get: function (t, method) {
         if (typeof method === 'symbol' || method === 'then' || method === 'toJSON') return undefined;

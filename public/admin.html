@@ -162,7 +162,16 @@
     <button class="tab" data-tab="ads" onclick="switchTab('ads')">Ad Clicks</button>
     <button class="tab" data-tab="settings" onclick="switchTab('settings')">Ad Settings</button>
     <button class="tab" data-tab="interstitial" onclick="switchTab('interstitial')">Game-End Ads</button>
+    <button class="tab" data-tab="notify" onclick="switchTab('notify'); loadNotifications()">Notifications</button>
     <button class="tab" data-tab="raw" onclick="switchTab('raw')">Raw Events</button>
+    <button class="tab" onclick="location.href='/review.html'">Game Review ↗</button>
+  </div>
+
+  <div id="verify-bar" style="display:none; margin:12px 0; padding:12px; border:1px solid var(--magenta); border-radius:8px;">
+    Your admin email is not verified, so Firebase is blocking data, ad saving and game review.
+    <button class="btn" onclick="sendVerify()">Send verification email</button>
+    <button class="btn" onclick="checkVerify()">I have verified</button>
+    <div id="verify-msg" class="muted"></div>
   </div>
 
   <div class="filter-bar">
@@ -284,7 +293,7 @@
         <legend>AdMob Interstitials (app only)</legend>
         <p class="muted" style="margin-top:0">Full-screen AdMob ads after a win, a loss, long play, or hub return. Create <b>Interstitial</b> units in AdMob and paste the IDs here. Saved with the main Save button.</p>
         <label><input type="checkbox" id="ai-enabled"> Enable AdMob interstitials</label>
-        <label><input type="checkbox" id="ai-test"> Test mode (Google test ads — keep ON until your Play Store release)</label>
+        <label><input type="checkbox" id="ai-test"> Test mode: Google test ads for BOTH banners and interstitials in the app (turn OFF to use your own ad units)</label>
         <label>Unit ID — after a WIN</label><input id="ai-u-win" placeholder="ca-app-pub-…/…">
         <label>Unit ID — after a LOSS</label><input id="ai-u-lose" placeholder="ca-app-pub-…/…">
         <label>Unit ID — after long play (5+ min)</label><input id="ai-u-timeout" placeholder="ca-app-pub-…/…">
@@ -489,6 +498,28 @@
     </form>
   </div>
 
+  <!-- NOTIFICATIONS -->
+  <div class="panel" id="panel-notify">
+    <div class="section-title">Send a message</div>
+    <form onsubmit="sendNotification(event)" style="display:grid;gap:10px;max-width:520px;margin:10px 0 24px">
+      <label>Type
+        <select id="n-type"><option value="push">Push notification (Android app)</option><option value="inapp">In-app message (app and website)</option></select>
+      </label>
+      <label>Title <input id="n-title" maxlength="60" required style="width:100%"></label>
+      <label>Message <textarea id="n-body" maxlength="200" required style="width:100%;min-height:70px"></textarea></label>
+      <label>Link when tapped (optional) <input id="n-link" placeholder="/?play=snake" style="width:100%"></label>
+      <button class="btn" type="submit" id="n-send">Send</button>
+      <div id="n-status" role="status"></div>
+    </form>
+    <p class="muted">Registered phones: <span id="n-devices">–</span></p>
+    <div class="table-wrap"><table><thead><tr><th>Time</th><th>Type</th><th>Message</th><th>Views</th><th>Taps</th><th></th></tr></thead><tbody id="tbl-notify"></tbody></table></div>
+    <div class="section-title" style="margin-top:24px">Push server address</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;max-width:520px">
+      <input id="n-worker" placeholder="https://pa-push.yourname.workers.dev" style="flex:1">
+      <button class="btn" type="button" onclick="saveWorkerUrl()">Save address</button>
+    </div>
+  </div>
+
   <!-- RAW -->
   <div class="panel" id="panel-raw">
     <div class="section-title-row">
@@ -515,12 +546,9 @@ const FIREBASE_CONFIG = {
 // All ad slot IDs that exist in arcade.html — keep in sync if you add more games.
 const AD_SLOTS = [
   'hub-top',
-  'game-top-1','game-top-2','game-top-3','game-top-4','game-top-5',
-  'game-top-6','game-top-7','game-top-8','game-top-9','game-top-10',
-  'game-top-11','game-top-12','game-top-13','game-top-14','game-top-15','game-top-16',
-  'screen-bottom-1','screen-bottom-2','screen-bottom-3','screen-bottom-4','screen-bottom-5',
-  'screen-bottom-6','screen-bottom-7','screen-bottom-8','screen-bottom-9','screen-bottom-10','screen-bottom-11',
-  'screen-bottom-12','screen-bottom-13','screen-bottom-14','screen-bottom-15','screen-bottom-16'
+  ...Array.from({length:23},(_,i)=>'game-top-'+(i+1)),
+  ...Array.from({length:23},(_,i)=>'screen-bottom-'+(i+1)),
+  ...['a11y','daily','friends','leaderboard','notif','season','shop','spectate','tourney','wheel'].map(n=>'screen-bottom-'+n)
 ];
 
 let db, auth;
@@ -538,7 +566,8 @@ if(!FIREBASE_ENABLED){
       document.getElementById('app-header').style.display='flex';
       document.getElementById('app-main').style.display='block';
       document.getElementById('who-label').textContent = user.email;
-      refreshAll();
+      document.getElementById('verify-bar').style.display = user.emailVerified ? 'none' : 'block';
+      user.getIdToken(true).catch(()=>{}).then(refreshAll);
     } else {
       document.getElementById('login-screen').style.display='block';
       document.getElementById('app-header').style.display='none';
@@ -553,6 +582,35 @@ function doLogin(){
   auth.signInWithEmailAndPassword(email,pass).catch(e=>{
     document.getElementById('login-err').textContent = e.message;
   });
+}
+function sendVerify(){
+  const msg = document.getElementById('verify-msg');
+  auth.currentUser.sendEmailVerification()
+    .then(()=>{ msg.textContent = 'Email sent. Open the link in it (check Spam too), then click "I have verified".'; })
+    .catch(e=>{ msg.textContent = e.message; });
+}
+async function checkVerify(){
+  const msg = document.getElementById('verify-msg');
+  try{
+    await auth.currentUser.reload();
+    if(!auth.currentUser.emailVerified){ msg.textContent = 'Still not verified. Open the link in the email first.'; return; }
+    await auth.currentUser.getIdToken(true); // new token carries email_verified
+    location.reload();
+  }catch(e){ msg.textContent = e.message; }
+}
+async function explainDenied(){
+  const ADMIN = 'appsg3358@gmail.com'; // must match firestore.rules
+  const note = document.getElementById('data-window-note');
+  try{
+    const c = (await auth.currentUser.getIdTokenResult(true)).claims;
+    const provider = c.firebase && c.firebase.sign_in_provider;
+    let why;
+    if(c.email !== ADMIN) why = 'You are logged in with a different email than the one in the rules.';
+    else if(!c.email_verified) why = 'This email is not verified.';
+    else if(provider !== 'password') why = 'Log out and log in with email and password.';
+    else why = 'Your login is correct, so the live rules or App Check are blocking it.';
+    note.textContent = `Permission denied. ${why} [email: ${c.email} | verified: ${c.email_verified} | method: ${provider} | project: ${FIREBASE_CONFIG.projectId}]`;
+  }catch(err){ note.textContent = 'Permission denied, and the login check failed: ' + err.message; }
 }
 function doLogout(){ interLoaded = false; auth.signOut(); }
 
@@ -611,6 +669,7 @@ async function refreshAll(){
     document.getElementById('data-window-note').textContent = 'Failed to load events: '+e.message +
       (/index/i.test(e.message) ? ' — open the browser console for a link to auto-create the required Firestore index, then retry.' : '');
     ALL_EVENTS=[];
+    if(e.code === 'permission-denied') await explainDenied();
   }
   renderOverview(); renderSessions(); renderGames(); renderAds(); renderRaw(); renderInterstitialStats();
   loadAdConfigIntoForm();
@@ -1536,6 +1595,81 @@ function exportAllExcel(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(interstitialStatsToRows()), 'Game-End Ads');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rawEventsToRows()), 'Raw Events');
   XLSX.writeFile(wb, `pixelarcade-export${rangeSuffix()}_${fileStamp()}.xlsx`);
+}
+</script>
+<script>
+function nStatus(msg){ document.getElementById('n-status').textContent = msg; }
+async function workerUrl(){
+  const d = await db.collection('config').doc('push').get();
+  return (d.data() || {}).workerUrl || '';
+}
+async function saveWorkerUrl(){
+  const url = document.getElementById('n-worker').value.trim().replace(/\/+$/,'');
+  if(!/^https:\/\//.test(url)) return nStatus('The address must start with https://');
+  try{ await db.collection('config').doc('push').set({workerUrl:url}); nStatus('Address saved'); }
+  catch(e){ nStatus(e.message); }
+}
+async function sendNotification(ev){
+  ev.preventDefault();
+  const val = id => document.getElementById(id).value.trim();
+  const type = val('n-type'), title = val('n-title'), body = val('n-body'), link = val('n-link');
+  if(link && !/^(\/(?!\/)|https:\/\/)/.test(link)) return nStatus('The link must start with / or https://');
+  if(!confirm(type === 'push' ? 'Send this push to all app users?' : 'Show this message to everyone?')) return;
+  const button = document.getElementById('n-send');
+  button.disabled = true; nStatus('Sending…');
+  const ref = db.collection('notifications').doc();
+  try{
+    let url = '';
+    if(type === 'push'){
+      url = await workerUrl();
+      if(!url) throw new Error('Save the push server address first');
+    }
+    await ref.set({type, title, body, link, createdAt:Date.now(), views:0, clicks:0});
+    if(type === 'push'){
+      const res = await fetch(url + '/send', {
+        method:'POST',
+        headers:{'Content-Type':'application/json', Authorization:'Bearer ' + await auth.currentUser.getIdToken()},
+        body:JSON.stringify({title, body, link, nid:ref.id})
+      });
+      const data = await res.json();
+      if(!res.ok){ await ref.delete(); throw new Error(data.error || 'Send failed'); }
+    } else {
+      await db.collection('config').doc('announcement').set({id:ref.id, title, message:body, link, active:true});
+    }
+    ev.target.reset(); nStatus('Sent');
+    loadNotifications();
+  }catch(e){ nStatus(e.message); }
+  button.disabled = false;
+}
+async function stopMessage(){
+  await db.collection('config').doc('announcement').set({active:false});
+  nStatus('In-app message stopped');
+  loadNotifications();
+}
+async function loadNotifications(){
+  try{
+    document.getElementById('n-worker').value = await workerUrl();
+    const [list, devices, current] = await Promise.all([
+      db.collection('notifications').orderBy('createdAt','desc').limit(50).get(),
+      db.collection('pushDevices').get(),
+      db.collection('config').doc('announcement').get()
+    ]);
+    document.getElementById('n-devices').textContent = devices.size;
+    const live = current.data() && current.data().active ? current.data().id : null;
+    const tbody = document.getElementById('tbl-notify');
+    tbody.textContent = '';
+    list.forEach(doc=>{
+      const n = doc.data(), tr = tbody.insertRow();
+      [new Date(n.createdAt).toLocaleString(), n.type === 'push' ? 'Push' : 'In-app', n.title + ': ' + n.body,
+       n.type === 'push' ? '–' : (n.views || 0), n.clicks || 0].forEach(v=>{ tr.insertCell().textContent = v; });
+      const cell = tr.insertCell();
+      if(doc.id === live){
+        const b = document.createElement('button');
+        b.className = 'btn'; b.textContent = 'Stop showing'; b.onclick = stopMessage;
+        cell.appendChild(b);
+      }
+    });
+  }catch(e){ nStatus(e.message); }
 }
 </script>
 </body>

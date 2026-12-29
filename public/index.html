@@ -5361,48 +5361,123 @@ const Tournaments = (function(){
 
 
 /* ---- AdMob native bridge ----
-   Only present inside the Capacitor-wrapped app (after `npm install
-   @capacitor-community/admob` + `npx cap sync android`). In a plain browser
-   tab window.Capacitor is undefined, so window.AdMobBridge is simply never
-   defined and renderAdSlot() below falls back to its placeholder text. */
+   Only active inside the Capacitor app. One banner, shown on the hub only.
+   A banner counts as loaded only when the plugin fires bannerAdLoaded. */
 (function initAdMobBridge(){
-  if(!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) return;
-  const AdMobPlugin = window.Capacitor.Plugins && window.Capacitor.Plugins.AdMob;
-  if(!AdMobPlugin) return;
-  // AdMob is initialised by PaConsent (consent.js) ONLY after the Google consent
-  // flow says ads may be requested. Never call AdMobPlugin.initialize() directly.
-  function ensureInit(){
-    return window.PaConsent ? window.PaConsent.ensure() : Promise.resolve(false);
+  const cap = window.Capacitor;
+  if(!(cap && cap.isNativePlatform && cap.isNativePlatform())) return;
+  const AdMobPlugin = cap.Plugins && cap.Plugins.AdMob;
+  if(!AdMobPlugin){ console.warn('[PA banner] AdMob plugin not available'); return; }
+
+  const TEST_BANNER = 'ca-app-pub-3940256099942544/6300978111';
+  const RETRY_DELAYS = [30000, 60000, 120000];   // at most 3 retries per round
+  const NEW_ROUND_AFTER = 300000;                // after giving up, wait 5 minutes
+
+  let unit = null, slotName = 'hub-top';
+  let state = 'none';                            // native view: none | loading | loaded
+  let hidden = false, height = 0;
+  let retries = 0, retryTimer = null, gaveUp = false, lastFail = 0;
+  let running = false, again = false, listening = null;
+
+  const log = msg => console.log('[PA banner] ' + msg);
+  const onHub = () => !document.documentElement.classList.contains('pa-no-ads');
+
+  function setPadding(){   // only reserve space while a loaded banner is on screen
+    const show = state === 'loaded' && !hidden && onHub();
+    document.body.style.paddingBottom = show ? Math.max(70, height + 10) + 'px' : '';
   }
-  // AdMob policy: no banner on game-play screens. It is shown on the hub only.
-  let unit=null, created=false, busy=false;
-  const onHub=()=>!document.documentElement.classList.contains('pa-no-ads');
-  async function sync(){
-    if(busy) return;
-    busy=true;
+
+  function failed(reason){
+    state = 'none'; hidden = false; height = 0; lastFail = Date.now();
+    setPadding();
+    console.warn('[PA banner] not loaded: ' + reason);
+    if(retryTimer) return;
+    if(retries >= RETRY_DELAYS.length){ gaveUp = true; log('giving up for now'); return; }
+    const delay = RETRY_DELAYS[retries++];
+    log('retry ' + retries + ' in ' + (delay / 1000) + 's');
+    retryTimer = setTimeout(() => { retryTimer = null; sync(); }, delay);
+  }
+
+  function listen(){       // registered once, before the first request
+    if(!listening){
+      listening = Promise.all([
+        AdMobPlugin.addListener('bannerAdLoaded', () => {
+          state = 'loaded'; retries = 0; gaveUp = false;
+          log('loaded'); setPadding(); sync();
+        }),
+        AdMobPlugin.addListener('bannerAdFailedToLoad', e => {
+          failed(e ? (e.code + ' ' + e.message) : 'unknown error');
+        }),
+        AdMobPlugin.addListener('bannerAdSizeChanged', s => {
+          height = (s && s.height) || 0; setPadding();
+        }),
+        AdMobPlugin.addListener('bannerAdImpression', () => {
+          log('impression');
+          if(typeof logEvent === 'function') logEvent('ad_impression', {slot: slotName, mode: 'admob'});
+        })
+      ]).catch(e => { listening = null; throw e; });
+    }
+    return listening;
+  }
+
+  async function step(){
     try{
       if(!onHub()){
-        if(created) await AdMobPlugin.hideBanner();
-      } else if(created){
-        await AdMobPlugin.resumeBanner();
-      } else if(unit){
-        try{ if(window.__paCfgReady) await window.__paCfgReady; }catch(e){}
-        if(await ensureInit() && onHub()){   // no consent = no ad request
-          await AdMobPlugin.showBanner({
-            adId: window.__paAdTest ? 'ca-app-pub-3940256099942364/6300978111' : unit,
-            adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0,
-            isTesting: !!window.__paAdTest
-          });
-          created=true;
-          document.body.style.paddingBottom='70px'; // banner must not cover content
-        }
+        if(state !== 'none' && !hidden){ await AdMobPlugin.hideBanner(); hidden = true; }
+        setPadding();
+        return;
       }
-    }catch(e){ console.warn('AdMob banner failed', e); }
-    busy=false;
-    if(created && !onHub()) AdMobPlugin.hideBanner().catch(()=>{});
+      if(state !== 'none'){          // already have a view: never create a second one
+        if(hidden){ await AdMobPlugin.resumeBanner(); hidden = false; }
+        setPadding();
+        return;
+      }
+      if(!unit || retryTimer || document.hidden) return;
+      if(gaveUp){
+        if(Date.now() - lastFail < NEW_ROUND_AFTER) return;
+        gaveUp = false; retries = 0;
+      }
+      try{ if(window.__paCfgReady) await window.__paCfgReady; }catch(e){}
+      const allowed = window.PaConsent ? await window.PaConsent.ensure() : false;
+      if(!allowed){ failed('blocked by consent (see [PA consent] messages)'); return; }
+      if(!onHub()) return;
+      await listen();
+      state = 'loading'; hidden = false;
+      const test = !!window.__paAdTest;
+      log('requesting ' + (test ? 'TEST banner' : unit));
+      await AdMobPlugin.showBanner({
+        adId: test ? TEST_BANNER : unit,
+        adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0,
+        isTesting: test
+      });
+      await AdMobPlugin.resumeBanner();   // un-hides a view left over from an earlier page load
+      if(!onHub()) again = true;
+    }catch(e){
+      const reason = (e && e.message) || String(e);
+      if(state === 'loaded') console.warn('[PA banner] ' + reason);
+      else failed(reason);
+    }
   }
+
+  async function sync(){
+    if(running){ again = true; return; }  // one operation at a time
+    running = true;
+    try{ do{ again = false; await step(); }while(again); }
+    finally{ running = false; }
+  }
+
+  document.addEventListener('visibilitychange', () => { if(!document.hidden) sync(); });
+  // the native banner sits above the WebView, so hide it when this page is left
+  window.addEventListener('pagehide', () => {
+    if(state !== 'none'){ hidden = true; AdMobPlugin.hideBanner().catch(() => {}); }
+  });
+  window.addEventListener('pageshow', () => sync());
+
   window.AdMobBridge = {
-    showBanner(unitId){ if(!unit) unit=unitId; return sync(); },
+    showBanner(unitId, slot){
+      if(!unit && unitId){ unit = unitId; slotName = slot || slotName; }
+      return sync();
+    },
     sync
   };
 })();
@@ -5452,7 +5527,6 @@ function renderAdSlot(el, cfg){
     window.AdMobBridge.showBanner(admobUnit, slot);
     el.textContent='';
     el.style.display='none'; // native banner overlays its own view
-    logEvent('ad_impression',{slot, mode:'admob'});
     return;
   }
   if(native){ el.style.display='none'; el.textContent=''; return; } // app shows AdMob only, never custom ads

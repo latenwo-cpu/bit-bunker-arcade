@@ -10,7 +10,7 @@
  * Bump CACHE_VERSION whenever the precache list below changes so
  * clients pick up the new list instead of reusing a stale cache.
  */
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v12';
 const STATIC_CACHE = `pixelarcade-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `pixelarcade-runtime-${CACHE_VERSION}`;
 
@@ -22,6 +22,13 @@ const RUNTIME_CACHE = `pixelarcade-runtime-${CACHE_VERSION}`;
 const APP_SHELL = [
   '/',
   '/arcade.html',
+  '/game-stats.js',
+  '/announce.js',
+  '/push-notifications.js',
+  '/lib/three.min.js',
+  '/lib/firebase-app-compat.js',
+  '/lib/firebase-firestore-compat.js',
+  '/lib/firebase-auth-compat.js',
   '/interstitial-ads.js',
   '/consent.js',
   '/chat-moderation.js',
@@ -169,6 +176,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
+  // Spectrophobia is very large and rebuilt under the same file names: never cache it here.
+  if(url.pathname.startsWith('/games/spectrophobia/')) return;
+
   if(url.origin !== self.location.origin){
     if(THIRD_PARTY_ASSETS.includes(req.url)){
       event.respondWith(cacheFirst(req));
@@ -179,7 +189,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // The game-end ad module is tiny and changes with admin features: always try the network first.
-  if(url.pathname === '/interstitial-ads.js'){
+  if(url.pathname === '/interstitial-ads.js' || url.pathname === '/game-stats.js'){
     event.respondWith(networkFirst(req));
     return;
   }

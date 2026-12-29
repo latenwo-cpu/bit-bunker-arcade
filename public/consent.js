@@ -75,12 +75,24 @@
   }
 
   function runConsent() {
+    var updateFailed = false;
     return AdMob.requestConsentInfo(consentOptions()).then(function (info) {
       if (info && info.isConsentFormAvailable && info.status === 'REQUIRED') return AdMob.showConsentForm();
       return info;
+    }).catch(function (e) {
+      // UMP guidance: after an error, still ask whether ads may be requested
+      // (consent from an earlier session). showConsentForm only shows a form if
+      // UMP says one is required, and returns UMP's own canRequestAds answer.
+      updateFailed = true;
+      console.warn('[PA consent] consent update failed: ' + ((e && e.message) || e));
+      return AdMob.showConsentForm();
     }).then(function (info) {
       readInfo(info);
-      if (!state.canRequestAds) return false;
+      if (!state.canRequestAds) {
+        console.warn('[PA consent] ads blocked: UMP canRequestAds is false (status ' + ((info && info.status) || 'unknown') + ')');
+        if (updateFailed) { pending = null; retryAt = Date.now() + 15000; }  // allow a later retry
+        return false;
+      }
       if (state.initialized) return true;
       return AdMob.initialize({}).then(function () { state.initialized = true; return true; });
     });
@@ -93,7 +105,7 @@
     if (pending) return pending;
     if (Date.now() < retryAt) return Promise.resolve(false);
     pending = runConsent().catch(function (e) {
-      console.warn('Ad consent flow failed', e);
+      console.warn('[PA consent] ads blocked, consent flow failed: ' + ((e && e.message) || e));
       pending = null;                    // technical failure (e.g. offline): allow a retry...
       retryAt = Date.now() + 15000;      // ...but not in a tight loop
       return false;
